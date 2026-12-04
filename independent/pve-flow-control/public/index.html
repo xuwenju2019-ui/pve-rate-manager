@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PVE Flow Control · PCDN 流控</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-icon">ϟ</span><div><b>PVE Flow Control</b><small>PCDN 带宽管理</small></div></div>
+    <nav id="nav" aria-label="主导航"></nav>
+    <div class="sidebar-foot"><span class="dot"></span><div><b>本地模拟环境</b><small>模拟数据 · 北京时间</small></div></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="crumb"><span>流控控制台</span><span>/</span><b id="crumb"></b></div><div class="top-actions"><span class="pill" id="engine"></span><button class="emergency" data-action="bypass" id="emergency">紧急旁路</button></div></header>
+    <main id="main"></main>
+  </div>
+</div>
+<div id="notice" role="status" aria-live="polite"></div>
+</body>
+</html>
