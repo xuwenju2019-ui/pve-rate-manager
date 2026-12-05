@@ -15,13 +15,21 @@ npm start
 
 ## PVE Shell 安装（模拟开发版）
 
-在 PVE 宿主机的 Shell 以 root 执行。需要 Git 和系统安装的 Node.js 20 或更新版本（`/usr/bin/node`）。
+在 PVE 宿主机的 Shell 以 root 执行。需要 `curl`、`tar` 和系统安装的 Node.js 20 或更新版本（`/usr/bin/node`）。使用固定提交的源码包，无需安装 Git。下载或检查失败时，下方命令会停止。
 
 ```bash
-git clone --depth 1 --branch pve-flow-control/independent https://github.com/xuwenju2019-ui/pve-rate-manager.git pve-flow-control-dev-src
-cd pve-flow-control-dev-src/independent/pve-flow-control
-bash install-pve.sh --check
-bash install-pve.sh
+(
+  set -e
+  tmp=$(mktemp -d)
+  commit=5e5faa889c050424b521f88b6eb5e86c5a107b31
+  curl -fL --retry 2 -o "$tmp/source.tar.gz" \
+    "https://codeload.github.com/xuwenju2019-ui/pve-rate-manager/tar.gz/$commit"
+  project="pve-rate-manager-$commit/independent/pve-flow-control"
+  tar -xzf "$tmp/source.tar.gz" -C "$tmp" "$project"
+  cd "$tmp/$project"
+  bash install-pve.sh --check
+  bash install-pve.sh
+)
 ```
 
 安装完成后，手动启动服务并查看状态：
