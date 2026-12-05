@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const port = Number(process.env.PFC_PORT ?? 8787);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('PFC_PORT 必须在 1024–65535 之间');
 const host = '127.0.0.1';
-const authority = host + ':' + port;
+const socket = process.env.PFC_SOCKET;
+const authority = socket ? 'pfc-internal' : host + ':' + port;
 const base = dirname(fileURLToPath(import.meta.url));
 const stateFile = resolve(process.env.PFC_STATE ?? resolve(base, 'data', 'config.json'));
 const keys = ['101/net1', '102/net1', '103/net1'];
@@ -109,4 +110,5 @@ const server = http.createServer(async (request, response) => {
   try { await update; }
   catch { reply(response, 500, { error: '无法保存，未提交本次状态变更' }); }
 });
-server.listen(port, host, () => console.log('PVE Flow Control · http://' + authority));
+if (socket) server.listen(socket);
+else server.listen(port, host, () => console.log('PVE Flow Control · http://' + authority));

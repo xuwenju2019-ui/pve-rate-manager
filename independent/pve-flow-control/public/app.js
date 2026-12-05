@@ -26,6 +26,51 @@ const overrides = new Map(interfaces.map(nic => [nic.key, {}]));
 const history = new Map(interfaces.map(nic => [nic.key, []]));
 const main = document.querySelector('#main');
 
+const embedded = new URLSearchParams(location.search).get('pve') === '1';
+async function api(endpoint, state) {
+  if (!embedded) {
+    const response = await fetch('/api/state', state ? {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state),
+    } : {});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error ?? '本地服务请求失败');
+    return result;
+  }
+  const operation = endpoint === 'start' || endpoint === 'update';
+  const response = await fetch('/api2/json/flow-control-dev/' + endpoint, operation ? {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      CSRFPreventionToken: window.parent.Proxmox?.CSRFPreventionToken ?? '',
+    },
+    body: JSON.stringify(state ? { payload: JSON.stringify(state) } : {}),
+  } : {});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.message ?? result.errors?.payload ?? 'PVE 流控请求失败');
+  return JSON.parse(result.data);
+}
+
+async function startEmbedded() {
+  syncing = true;
+  try {
+    await api('start');
+    let lastError;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      try { await syncState(); lastError = null; break; }
+      catch (error) { lastError = error; }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    if (lastError) throw lastError;
+    ready = true;
+    mode = 'on';
+    record('手动启动流控');
+    render();
+  } catch (error) {
+    syncing = false;
+    notify(error.message);
+  }
+}
+
 function loadState(state) {
   revision = state.revision;
   mode = state.mode;
@@ -33,21 +78,12 @@ function loadState(state) {
   for (const nic of interfaces) overrides.set(nic.key, state.overrides[nic.key] ?? {});
 }
 async function syncState() {
-  const response = await fetch('/api/state');
-  if (!response.ok) throw Error('无法读取本地服务状态');
-  loadState(await response.json());
+  loadState(await api('state'));
 }
 async function persist() {
   syncing = true;
   try {
-    const response = await fetch('/api/state', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision, mode, config: data, overrides: Object.fromEntries(overrides) }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw Error(result.error);
-    loadState(result);
+    loadState(await api('update', { revision, mode, config: data, overrides: Object.fromEntries(overrides) }));
     update();
   } catch (error) {
     try { await syncState(); render(); }
@@ -286,6 +322,10 @@ document.addEventListener('submit', event => {
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
+  if (!ready && !syncing && embedded && button.dataset.action === 'start') {
+    void startEmbedded();
+    return;
+  }
   if (!['page', 'select'].includes(button.dataset.action) && (!ready || syncing)) return;
   const nic = getNic();
   const tasks = data.rules[nic.key].schedules;
@@ -344,6 +384,8 @@ const requestedPage = location.hash.slice(1);
 if (pages.some(([key]) => key === requestedPage)) page = requestedPage;
 sample();
 render();
-syncState().then(() => { ready = true; render(); }).catch(error => notify(error.message));
+syncState().then(() => { ready = true; render(); }).catch(error => {
+  if (!embedded) notify(error.message);
+});
 setInterval(update, 1000);
 setInterval(sample, 2000);
