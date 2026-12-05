@@ -1,6 +1,6 @@
 # PVE Flow Control
 
-这是独立的 PCDN 网卡流控程序，与仓库根目录的 CTC 安装包分别维护。当前版本为 **0.1.0 模拟开发版**。本地服务会计算规则和保存配置，界面中的设备与流量使用模拟数据。真实 PVE 发现、Linux 流控执行和实机验收尚未接入。
+这是独立的 PCDN 网卡流控程序，与仓库根目录的 CTC 安装包分别维护。当前版本为 **0.1.0 模拟开发版**。本地服务会计算规则和保存配置，界面中的设备与流量使用模拟数据。真实执行候选版使用单独配置，默认安装仍运行模拟模式。
 
 ## 启动
 
@@ -36,11 +36,11 @@ PVE 版通过本机 Unix 套接字连接模拟服务。服务安装后不会开�
 
 ### 完整卸载模拟版
 
-从本目录以 root 执行 `bash uninstall-pve.sh`。命令移除模拟服务、PVE 入口和程序文件，保留 `/var/lib/pve-flow-control-dev` 配置及 `/var/lib/pve-flow-control-dev-integration` 集成备份。移除菜单时 PVE 管理连接会短暂断开。
+从本目录以 root 执行 `bash uninstall-pve.sh`。命令移除服务、PVE 入口和程序文件，保留 `/var/lib/pve-flow-control-dev` 配置及 `/var/lib/pve-flow-control-dev-integration` 集成备份。移除菜单时 PVE 管理连接会短暂断开。
 
 ## 真实 PVE 接入开发
 
-本分支新增只读识别工具。在 PVE Shell 中运行 `/usr/bin/node pve/inventory.mjs`，它读取本节点 QEMU 配置和 Linux 实时网卡信息，输出 VMID、网卡、网桥、TAP 接口和映射状态。它识别 Linux bridge 直连及 PVE 防火墙网桥，拒绝把离线、拓扑不匹配或已经配置 PVE 原生 rate 的接口标记为已映射。此工具独立于模拟页面，尚未接入真实限速执行。
+本分支新增只读识别工具。在 PVE Shell 中运行 `/usr/bin/node pve/inventory.mjs`，它读取本节点 QEMU 配置和 Linux 实时网卡信息，输出 VMID、网卡、网桥、TAP 接口和映射状态。它识别 Linux bridge 直连及 PVE 防火墙网桥，拒绝把离线、拓扑不匹配或已经配置 PVE 原生 rate 的接口标记为已映射。真实执行候选版使用这一识别结果。启用条件和验收范围见 [真实执行候选版](./real/README.md)。
 
 ## 限速规则
 

@@ -1,7 +1,7 @@
 
 'use strict';
 
-const interfaces = [
+let interfaces = [
   { vmid: 101, name: 'PCDN-01', nic: 'net1', bridge: 'vmbr1', tap: 'tap101i1' },
   { vmid: 102, name: 'PCDN-02', nic: 'net1', bridge: 'vmbr1', tap: 'tap102i1' },
   { vmid: 103, name: 'PCDN-03', nic: 'net1', bridge: 'vmbr2', tap: 'tap103i1' },
@@ -16,6 +16,10 @@ const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: zone, hour: '2-digit'
 const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' });
 let data = { rules: Object.fromEntries(interfaces.map(nic => [nic.key, { schedules: [] }])), logs: [] };
 let revision = 0;
+let realMode = false;
+let serverError = '';
+let actualRules = {};
+
 let ready = false;
 let syncing = false;
 let mode = 'off';
@@ -75,7 +79,23 @@ function loadState(state) {
   revision = state.revision;
   mode = state.mode;
   data = state.config;
-  for (const nic of interfaces) overrides.set(nic.key, state.overrides[nic.key] ?? {});
+  realMode = state.real;
+  serverError = state.lastError ?? '';
+  actualRules = state.effective ?? {};
+  if (realMode) {
+    interfaces = state.interfaces;
+    for (const [key, samples] of history) { if (samples.some(point => point.simulated)) history.delete(key); }
+    if (!interfaces.some(nic => nic.key === selected)) selected = interfaces[0]?.key;
+  }
+  for (const nic of interfaces) {
+    overrides.set(nic.key, state.overrides[nic.key] ?? {});
+    const samples = history.get(nic.key) ?? [];
+    if (realMode && nic.status !== 'mapped') samples.length = 0;
+    const point = state.samples?.[nic.key];
+    if (point && point.time !== samples.at(-1)?.time) samples.push(point);
+    if (samples.length > 45) samples.shift();
+    history.set(nic.key, samples);
+  }
 }
 async function syncState() {
   loadState(await api('state'));
@@ -119,6 +139,12 @@ function conflict(a, b) {
 }
 function currentRule(nic, direction, now = Date.now()) {
   if (mode !== 'on') return { rate: null, source: mode === 'bypass' ? '紧急旁路' : '流控关闭' };
+  if (realMode) {
+    if (nic.status !== 'mapped') return { rate: null, source: '网卡不可用' };
+    const rule = actualRules[nic.key]?.[direction];
+    return rule ? { rate: rule.rate, source: { override: '一键限速', schedule: '定时任务', default: '默认策略' }[rule.source] } :
+      { rate: null, source: '默认策略' };
+  }
   const temporary = overrides.get(nic.key)[direction];
   if (temporary) return { rate: temporary.rate, source: '一键限速' };
   const minute = minutes(clock.format(now));
@@ -126,24 +152,24 @@ function currentRule(nic, direction, now = Date.now()) {
     task.enabled && Object.hasOwn(task.rates, direction) && ranges(task).some(([start, end]) => start <= minute && minute < end));
   return match ? { rate: match.rates[direction], source: '定时任务' } : { rate: null, source: '默认策略' };
 }
-const escapeHtml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escapeHtml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const rateLabel = rate => rate === null ? '不限速' : rate + ' Mbps';
 const getNic = () => interfaces.find(nic => nic.key === selected);
-const target = nic => '<div class="target-chain"><strong>' + nic.name + ' · VMID ' + nic.vmid + '</strong><span>→</span><code>' +
-  nic.nic + '</code><span>→</span><code>' + nic.tap + '</code><span>· 网桥</span><code>' + nic.bridge + '</code></div>';
+const target = nic => '<div class="target-chain"><strong>' + escapeHtml(nic.name) + ' · VMID ' + nic.vmid + '</strong><span>→</span><code>' +
+  nic.nic + '</code><span>→</span><code>' + nic.tap + '</code><span>· 网桥</span><code>' + (nic.bridge ?? '—') + '</code></div>';
 const heading = (title, description) => '<div class="page-head"><div><h1>' + title + '</h1><p>' + description + '</p></div><span class="pill" id="clock"></span></div>';
-const effective = (nic, direction, prefix) => '<span id="' + prefix + '-' + nic.vmid + '-' + direction + '"></span>';
+const effective = (nic, direction, prefix) => '<span id="' + prefix + '-' + nic.tap + '-' + direction + '"></span>';
 
 function mapping(actionLabel) {
   return '<section class="panel"><div class="section-head"><div><h2>PCDN 虚拟机与限速网卡</h2>' +
-    '<p>每行是一台虚拟机的独立限速对象。规则按 VMID 和网卡保存。</p></div><span class="pill blue">' +
-    interfaces.length + ' 台虚拟机 · 模拟数据</span></div><div class="scroll"><table class="mapping"><thead><tr>' +
+    '<p>每行对应一张独立网卡。规则按 VMID 和网卡保存。</p></div><span class="pill blue">' +
+    interfaces.length + (realMode ? ' 张网卡 · PVE 实况' : ' 张网卡 · 模拟数据') + '</span></div><div class="scroll"><table class="mapping"><thead><tr>' +
     '<th>PCDN 虚拟机</th><th>虚拟网卡</th><th>网桥</th><th>限速接口</th><th>当前上行</th><th>当前下行</th><th>操作</th></tr></thead><tbody>' +
-    interfaces.map(nic => '<tr class="' + (selected === nic.key ? 'selected' : '') + '"><td class="vm-name">' + nic.name +
-      '<small>VMID ' + nic.vmid + '</small></td><td><code class="chip">' + nic.nic + '</code></td><td><code>' + nic.bridge +
+    interfaces.map(nic => '<tr class="' + (selected === nic.key ? 'selected' : '') + '"><td class="vm-name">' + escapeHtml(nic.name) +
+      '<small>VMID ' + nic.vmid + (realMode && nic.status !== 'mapped' ? ' · 网卡不可用' : '') + '</small></td><td><code class="chip">' + nic.nic + '</code></td><td><code>' + (nic.bridge ?? '—') +
       '</code></td><td><code>' + nic.tap + '</code></td><td>' + effective(nic, 'up', 'table') + '</td><td>' +
       effective(nic, 'down', 'table') + '</td><td><button class="select-vm" data-action="select" data-key="' + nic.key +
-      '" aria-label="' + actionLabel + ' ' + nic.name + '" aria-pressed="' + (selected === nic.key) + '">' +
+      '" aria-label="' + actionLabel + ' ' + escapeHtml(nic.name) + '" aria-pressed="' + (selected === nic.key) + '">' +
       (selected === nic.key && page !== 'overview' ? '已选中' : actionLabel) + '</button></td></tr>').join('') +
     '</tbody></table></div></section>';
 }
@@ -175,12 +201,12 @@ function rateSummary(rates) {
 }
 function stateNotice() {
   return '<div class="notice-bar" id="state-notice" ' + (mode === 'on' ? 'hidden' : '') + '>' +
-    (mode === 'bypass' ? '紧急旁路已启用。手动启动后恢复按规则运行。' : '流控已关闭。可保存规则，手动启动后才模拟执行。') +
+    (mode === 'bypass' ? '紧急旁路已启用。手动启动后恢复按规则运行。' : '流控已关闭。可保存规则，手动启动后才执行。') +
     (page === 'safety' ? '' : ' <button data-action="start">手动启动流控</button>') + '</div>';
 }
 const renderers = {
-  overview: () => heading('运行总览', '查看每台 PCDN 的模拟限速状态。') + stateNotice() +
-    '<div class="metrics"><div class="metric">模拟虚拟机<strong>' + interfaces.length + ' 台</strong></div>' +
+  overview: () => heading('运行总览', '查看 PCDN 网卡的限速状态。') + stateNotice() +
+    '<div class="metrics"><div class="metric">目标网卡<strong>' + interfaces.length + ' 张</strong></div>' +
     '<div class="metric">当前上行限速<strong id="up-count"></strong></div><div class="metric">当前下行限速<strong id="down-count"></strong></div></div>' + mapping('配置限速'),
   limits: nic => heading('限速管理', '选择 PCDN 虚拟机，管理对应网卡的一键限速和定时任务。') +
     stateNotice() + mapping('选择') +
@@ -198,22 +224,22 @@ const renderers = {
     '<label>开始<input required name="from" type="time"></label><label>结束<input required name="to" type="time"></label>' +
     rateInput('up') + rateInput('down') +
     '<button class="primary" type="submit">添加任务</button></div><p class="error" id="schedule-error" role="alert"></p></form></section>',
-  monitor: nic => heading('性能监控', '每 2 秒生成一次模拟流量样本，按限速接口独立展示。') + mapping('选择') +
-    '<div class="metrics"><div class="metric">模拟上行<strong id="metric-up"></strong></div><div class="metric">模拟下行<strong id="metric-down"></strong></div>' +
+  monitor: nic => heading('性能监控', '每 2 秒更新一次流量，按限速接口独立展示。') + mapping('选择') +
+    '<div class="metrics"><div class="metric">上行流量<strong id="metric-up"></strong></div><div class="metric">下行流量<strong id="metric-down"></strong></div>' +
     '<div class="metric">样本数量<strong id="metric-samples"></strong></div></div><section class="panel"><div class="section-head"><h2>流量趋势</h2>' +
     target(nic) + '</div><div class="pad"><div class="legend"><strong>● 上行</strong><strong>● 下行</strong></div><div id="plot"></div></div></section>',
-  log: () => heading('操作日志', '查看模拟限速、定时与全局安全操作。时间采用北京时间。') +
+  log: () => heading('操作日志', '查看限速、定时与全局安全操作。时间采用北京时间。') +
     '<section class="panel"><div class="scroll"><table><thead><tr><th>时间</th><th>对象</th><th>操作</th></tr></thead><tbody>' +
     (data.logs.map(entry => {
       const nic = interfaces.find(item => item.key === entry.target);
       return '<tr><td><code>' + stamp.format(entry.time) + '</code></td><td>' +
         (nic ? nic.name + ' · ' + nic.vmid + ' / ' + nic.nic + ' · ' + nic.tap : '全局') + '</td><td>' + escapeHtml(entry.message) + '</td></tr>';
     }).join('') || '<tr><td colspan="3" class="muted">暂无操作记录。</td></tr>') + '</tbody></table></div></section>',
-  safety: () => heading('安全设置', '启动、旁路和重启均为前端模拟操作。') + stateNotice() +
-    '<section class="panel"><div class="pad row-block"><h3>全局流控</h3><p class="muted">手动启动后，网卡规则开始模拟执行。</p><div class="fields">' +
+  safety: () => heading('安全设置', '在这里启动流控、停止流控或启用紧急旁路。') + stateNotice() +
+    '<section class="panel"><div class="pad row-block"><h3>全局流控</h3><p class="muted">手动启动后，网卡规则开始执行。</p><div class="fields">' +
     '<button class="primary" data-action="start"' + (mode === 'on' ? ' disabled' : '') + '>手动启动流控</button>' +
     '<button data-action="stop"' + (mode !== 'on' ? ' disabled' : '') + '>停止流控</button></div></div>' +
-    '<div class="pad row-block"><h3>紧急旁路</h3><p class="muted">立即解除所有模拟上下行限速，直到再次手动启动。</p></div>' +
+    '<div class="pad row-block"><h3>紧急旁路</h3><p class="muted">解除本程序的所有上下行限速，直到再次手动启动。</p></div>' +
     '<div class="pad row-block"><h3>重启后手动启动</h3><p class="muted">模拟 PVE 重启会停止流控并清除临时覆盖，保留定时任务。所有规则等待人工启动。</p>' +
     '<div class="fields"><button data-action="reboot">模拟 PVE 重启</button></div></div></section>',
 };
@@ -227,7 +253,13 @@ function render() {
   engine.className = 'pill ' + ({ on: 'good', bypass: 'warn', off: '' })[mode];
   engine.textContent = ({ on: '● 流控运行中', bypass: '● 紧急旁路中', off: '○ 流控已关闭' })[mode];
   document.querySelector('#emergency').disabled = mode === 'bypass';
-  main.innerHTML = renderers[page](getNic());
+  const nic = getNic();
+  document.querySelector('.sidebar-foot small').textContent = realMode ? '真实 PVE · 北京时间' : '模拟数据 · 北京时间';
+  document.querySelector('.sidebar-foot b').textContent = realMode ? 'PVE 流控' : '本地模拟环境';
+  main.innerHTML = (realMode && serverError ? '<p class="notice-bar" role="alert">' + escapeHtml(serverError) + '</p>' : '') +
+    ((!nic && ['limits', 'monitor'].includes(page)) ?
+      heading('网卡未连接', '当前白名单没有可显示的本地虚拟机网卡。') + stateNotice() : renderers[page](nic));
+  if (realMode) main.querySelector('[data-action="reboot"]')?.closest('.row-block')?.remove();
   update();
 }
 function drawChart(samples) {
@@ -236,7 +268,7 @@ function drawChart(samples) {
   const line = direction => samples.map((sample, index) =>
     (origin + index / Math.max(1, samples.length - 1) * (right - origin)) + ',' +
     (bottom - sample[direction] / max * chartHeight)).join(' ');
-  return '<svg class="plot" viewBox="0 0 ' + width + ' 202" role="img" aria-label="模拟上下行流量趋势，单位 Mbps">' +
+  return '<svg class="plot" viewBox="0 0 ' + width + ' 202" role="img" aria-label="上下行流量趋势，单位 Mbps">' +
     [0, 1, 2, 3, 4].map(i => {
       const y = bottom - i * chartHeight / 4;
       return '<line x1="' + origin + '" y1="' + y + '" x2="' + right + '" y2="' + y +
@@ -260,23 +292,23 @@ function update() {
     for (const item of interfaces) {
       const rule = currentRule(item, direction, now);
       count += Number(rule.rate !== null);
-      text('table-' + item.vmid + '-' + direction, rateLabel(rule.rate));
-      text('detail-' + item.vmid + '-' + direction, rateLabel(rule.rate) + ' · ' + rule.source);
+      text('table-' + item.tap + '-' + direction, rateLabel(rule.rate));
+      text('detail-' + item.tap + '-' + direction, rateLabel(rule.rate) + ' · ' + rule.source);
     }
-    text(direction + '-count', count + ' 台');
-    const edit = overrides.get(nic.key)[direction];
+    text(direction + '-count', count + ' 张');
+    const edit = nic && overrides.get(nic.key)?.[direction];
     text('temporary-' + direction, edit ? rateLabel(edit.rate) : '无');
   }
   const clear = main.querySelector('[data-action="clear"]');
   if (clear) clear.disabled = !Object.keys(overrides.get(nic.key)).length;
-  if (page === 'monitor') {
+  if (page === 'monitor' && nic) {
     const samples = history.get(nic.key);
     const latest = samples.at(-1);
-    text('metric-up', latest.up.toFixed(1) + ' Mbps');
-    text('metric-down', latest.down.toFixed(1) + ' Mbps');
+    text('metric-up', latest ? latest.up.toFixed(1) + ' Mbps' : '—');
+    text('metric-down', latest ? latest.down.toFixed(1) + ' Mbps' : '—');
     text('metric-samples', String(samples.length));
     const plot = document.querySelector('#plot');
-    if (plot) plot.innerHTML = drawChart(samples);
+    if (plot) plot.innerHTML = samples.length ? drawChart(samples) : '<p class="muted">等待网卡流量样本。</p>';
   }
 }
 function sample() {
@@ -285,7 +317,7 @@ function sample() {
     const angle = time / 18500 + 1.3 * index;
     const samples = history.get(nic.key);
     samples.push({
-      time,
+      time, simulated: true,
       up: Math.min(135 + index * 19 + 46 * Math.sin(angle) + 12 * Math.cos(angle * 4), currentRule(nic, 'up', time).rate ?? Infinity),
       down: Math.min(75 + index * 10 + 24 * Math.cos(angle * 1.8), currentRule(nic, 'down', time).rate ?? Infinity),
     });
@@ -328,7 +360,7 @@ document.addEventListener('click', event => {
   }
   if (!['page', 'select'].includes(button.dataset.action) && (!ready || syncing)) return;
   const nic = getNic();
-  const tasks = data.rules[nic.key].schedules;
+  const tasks = nic ? data.rules[nic.key].schedules : [];
   const task = tasks.find(item => item.id === button.dataset.id);
   switch (button.dataset.action) {
     case 'page': page = button.dataset.page; break;
@@ -350,7 +382,7 @@ document.addEventListener('click', event => {
       break;
     case 'start': mode = 'on'; record('手动启动流控'); break;
     case 'stop': mode = 'off'; record('手动停止流控'); break;
-    case 'bypass': mode = 'bypass'; record('启用紧急旁路，解除所有模拟限速'); break;
+    case 'bypass': mode = 'bypass'; record('启用紧急旁路，解除本程序限速'); break;
     case 'reboot':
       mode = 'off';
       for (const item of interfaces) overrides.set(item.key, {});
@@ -378,7 +410,7 @@ document.addEventListener('click', event => {
 });
 for (const nic of interfaces) {
   const now = Date.now();
-  history.get(nic.key).push({ time: now - 2000, up: 105 + nic.vmid - 101, down: 64 });
+  history.get(nic.key).push({ time: now - 2000, simulated: true, up: 105 + nic.vmid - 101, down: 64 });
 }
 const requestedPage = location.hash.slice(1);
 if (pages.some(([key]) => key === requestedPage)) page = requestedPage;
@@ -388,4 +420,15 @@ syncState().then(() => { ready = true; render(); }).catch(error => {
   if (!embedded) notify(error.message);
 });
 setInterval(update, 1000);
-setInterval(sample, 2000);
+setInterval(async () => {
+  if (!realMode) { sample(); return; }
+  if (!ready || syncing) return;
+  syncing = true;
+  const before = JSON.stringify([revision, serverError, interfaces]);
+  try {
+    await syncState();
+    if (JSON.stringify([revision, serverError, interfaces]) !== before) render();
+    else update();
+  } catch (error) { notify(error.message); }
+  finally { syncing = false; }
+}, 2000);

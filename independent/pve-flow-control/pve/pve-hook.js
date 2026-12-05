@@ -26,7 +26,7 @@ Ext.onReady(() => {
                 if (existing) { existing.toFront(); return; }
                 Ext.create('Ext.window.Window', {
                     id: 'pfc-dev-window',
-                    title: '流控限速 · PVE Flow Control（模拟版）',
+                    title: '流控限速 · PVE Flow Control',
                     width: Math.min(1260, window.innerWidth - 32),
                     height: Math.max(320, window.innerHeight - 70),
                     layout: 'fit',

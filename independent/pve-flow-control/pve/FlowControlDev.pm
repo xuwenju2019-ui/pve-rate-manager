@@ -30,7 +30,7 @@ sub request_state {
     my $raw = '';
     my $ok = eval {
         local $SIG{ALRM} = sub { die "Flow Control request timed out\n"; };
-        alarm(5);
+        alarm(40);
         my $sock = IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => '/run/pve-flow-control-dev/api.sock')
             or die "Flow Control is stopped. Click Start in the console.\n";
         $sock->autoflush(1);

@@ -11,6 +11,7 @@ app="/opt/$name"
 assets="/usr/share/pve-manager/js/$name"
 module=/usr/share/perl5/PVE/API2/FlowControlDev.pm
 unit="/etc/systemd/system/$name.service"
+dropin="/etc/systemd/system/$name.service.d/real.conf"
 
 if [[ -e "$unit" ]]; then
     grep -Fxq 'Description=PVE Flow Control (simulation development build)' "$unit" || {
@@ -31,13 +32,19 @@ else
     done
 fi
 
+if [[ -f "$dropin" && -f "$app/real/pve-flow-control-real.conf" ]] && cmp -s -- "$dropin" "$app/real/pve-flow-control-real.conf"; then
+    rm -f -- "$dropin"
+fi
+
 rm -f -- "$unit" "$module" \
     "$assets/index.html" "$assets/app.js" "$assets/style.css" \
     "$app/server.mjs" "$app/policy.mjs" \
     "$app/public/index.html" "$app/public/app.js" "$app/public/style.css" \
     "$app/pve/integrate.py" "$app/pve/pve-hook.js" "$app/pve/FlowControlDev.pm"
-for dir in "$assets" "$app/public" "$app/pve" "$app"; do
+rm -f -- "$app/pve/inventory.mjs" "$app/real/tc-driver.mjs" "$app/real/controller.mjs" \
+    "$app/real/runtime.mjs" "$app/real/telemetry.mjs" "$app/real/cleanup.mjs" "$app/real/pve-flow-control-real.conf"
+for dir in "$assets" "$app/public" "$app/pve" "$app/real" "$app" "$(dirname -- "$dropin")"; do
     if [[ -d "$dir" ]]; then rmdir -- "$dir" 2>/dev/null || true; fi
 done
 systemctl daemon-reload
-printf '%s\n' '已卸载 PVE Flow Control 模拟版。配置和备份仍保留。'
+printf '%s\n' '已卸载 PVE Flow Control。配置和备份仍保留。'

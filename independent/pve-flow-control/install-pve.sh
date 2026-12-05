@@ -19,7 +19,7 @@ name=pve-flow-control-dev
 app_dir="/opt/$name"
 unit="$name.service"
 unit_file="/etc/systemd/system/$unit"
-files=(server.mjs policy.mjs public/index.html public/app.js public/style.css pve/integrate.py pve/pve-hook.js pve/FlowControlDev.pm)
+files=(server.mjs policy.mjs pve/inventory.mjs real/tc-driver.mjs real/controller.mjs real/runtime.mjs real/telemetry.mjs real/cleanup.mjs real/pve-flow-control-real.conf public/index.html public/app.js public/style.css pve/integrate.py pve/pve-hook.js pve/FlowControlDev.pm)
 for file in "${files[@]}"; do
   [[ -f "$source_dir/$file" ]] || fail "缺少 $file。请从完整项目目录执行。"
 done
