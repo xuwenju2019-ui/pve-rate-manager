@@ -34,14 +34,13 @@ npm start
 
 PVE 版通过本机 Unix 套接字连接模拟服务。服务安装后不会开机自启，也不监听 TCP 端口。PVE Web 接口只接受 `root@pam` 的会话访问，写入操作沿用 PVE 的 CSRF 防护。配置保存于 `/var/lib/pve-flow-control-dev/config.json`。
 
-如果需要移除 PVE 菜单和接口，使用：
+### 完整卸载模拟版
 
-```bash
-systemctl stop pve-flow-control-dev
-python3 /opt/pve-flow-control-dev/pve/integrate.py remove /opt/pve-flow-control-dev/pve/pve-hook.js
-```
+从本目录以 root 执行 `bash uninstall-pve.sh`。命令移除模拟服务、PVE 入口和程序文件，保留 `/var/lib/pve-flow-control-dev` 配置及 `/var/lib/pve-flow-control-dev-integration` 集成备份。移除菜单时 PVE 管理连接会短暂断开。
 
-此命令会短暂重启 PVE 管理服务。旧 CTC 使用独立入口，模拟版当前未接入真实 PVE 网卡限速。菜单、接口和回滚须经 PVE 实机确认。
+## 真实 PVE 接入开发
+
+本分支新增只读识别工具。在 PVE Shell 中运行 `/usr/bin/node pve/inventory.mjs`，它读取本节点 QEMU 配置和 Linux 实时网卡信息，输出 VMID、网卡、网桥、TAP 接口和映射状态。它识别 Linux bridge 直连及 PVE 防火墙网桥，拒绝把离线、拓扑不匹配或已经配置 PVE 原生 rate 的接口标记为已映射。此工具独立于模拟页面，尚未接入真实限速执行。
 
 ## 限速规则
 
