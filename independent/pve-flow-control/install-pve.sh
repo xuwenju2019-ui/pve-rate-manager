@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  printf '%s\n' '用法：bash install-pve.sh [--check]' '默认安装模拟开发版，安装后等待手动启动。'
+}
+fail() { printf 'PVE Flow Control: %s\n' "$*" >&2; exit 1; }
+
+case "${1:-}" in
+  '') action=install ;;
+  --check) action=check ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || { usage >&2; exit 2; }
+
+source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+name=pve-flow-control-dev
+app_dir="/opt/$name"
+unit="$name.service"
+unit_file="/etc/systemd/system/$unit"
+files=(server.mjs policy.mjs public/index.html public/app.js public/style.css)
+for file in "${files[@]}"; do
+  [[ -f "$source_dir/$file" ]] || fail "缺少 $file。请从完整项目目录执行。"
+done
+
+[[ $(uname -s) == Linux ]] || fail '请在 PVE Shell 中执行。'
+command -v pveversion >/dev/null || fail '未检测到 Proxmox VE。'
+[[ -d /run/systemd/system ]] && command -v systemctl >/dev/null || fail '未检测到运行中的 systemd。'
+[[ -x /usr/bin/node ]] || fail '需要系统安装的 Node.js 20 或更新版本（/usr/bin/node）。'
+/usr/bin/node -e 'if (+process.versions.node.split(".")[0] < 20) process.exit(1)' ||
+  fail 'Node.js 版本过低，需要 20 或更新版本。'
+for file in server.mjs policy.mjs public/app.js; do
+  /usr/bin/node --check "$source_dir/$file"
+done
+if [[ "$action" == check ]]; then
+  printf '%s\n' '检查通过。安装后服务等待手动启动。'
+  exit 0
+fi
+
+[[ $EUID -eq 0 ]] || fail '请在 PVE Shell 中以 root 安装。'
+if [[ -f "$unit_file" ]]; then
+  systemctl stop "$unit"
+fi
+for file in "${files[@]}"; do
+  install -D -m 0644 -- "$source_dir/$file" "$app_dir/$file"
+done
+
+unit_tmp="$(mktemp)"
+trap 'rm -f -- "$unit_tmp"' EXIT
+cat > "$unit_tmp" <<'UNIT'
+[Unit]
+Description=PVE Flow Control (simulation development build)
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=pve-flow-control-dev
+StateDirectoryMode=0700
+Environment=PFC_PORT=8787
+Environment=PFC_STATE=/var/lib/pve-flow-control-dev/config.json
+ExecStart=/usr/bin/node /opt/pve-flow-control-dev/server.mjs
+Restart=no
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UNIT
+install -m 0644 -- "$unit_tmp" "$unit_file"
+
+systemctl daemon-reload
+printf '%s\n' '安装完成。手动启动命令：systemctl start pve-flow-control-dev'

@@ -13,6 +13,34 @@ npm start
 
 浏览器打开 `http://127.0.0.1:8787`。服务只监听本机，按 Ctrl+C 退出。可用 `PFC_PORT` 修改端口，用 `PFC_STATE` 指定配置文件路径。默认配置文件为 `data/config.json`。
 
+## PVE Shell 安装（模拟开发版）
+
+在 PVE 宿主机的 Shell 以 root 执行。需要 Git 和系统安装的 Node.js 20 或更新版本（`/usr/bin/node`）。
+
+```bash
+git clone --depth 1 --branch pve-flow-control/independent https://github.com/xuwenju2019-ui/pve-rate-manager.git pve-flow-control-dev-src
+cd pve-flow-control-dev-src/independent/pve-flow-control
+bash install-pve.sh --check
+bash install-pve.sh
+```
+
+安装完成后，手动启动服务并查看状态：
+
+```bash
+systemctl start pve-flow-control-dev
+systemctl status pve-flow-control-dev --no-pager
+```
+
+服务仅在宿主机本地监听 8787。若从电脑访问，在电脑的终端建立 SSH 转发，然后打开浏览器中的 `http://127.0.0.1:8787`：
+
+```bash
+ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 root@PVE_IP
+```
+
+将命令中的 `PVE_IP` 替换为宿主机的 IP。进入控制台后，点击「手动启动流控」才会模拟运行。PVE 重启后，先在 Shell 手动启动服务，再在控制台手动启动流控。
+
+停止服务使用 `systemctl stop pve-flow-control-dev`，日志使用 `journalctl -u pve-flow-control-dev`。服务配置保存于 `/var/lib/pve-flow-control-dev/config.json`。
+
 ## 限速规则
 
 - 模拟虚拟机使用 VMID 与网卡编号分别保存配置。
