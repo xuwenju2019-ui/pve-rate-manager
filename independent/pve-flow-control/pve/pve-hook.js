@@ -13,6 +13,8 @@ Ext.onReady(() => {
             xtype: 'button',
             id: 'pfc-dev-button',
             text: '流控限速',
+            baseCls: 'x-btn',
+            ui: 'default',
             iconCls: 'fa fa-tachometer',
             margin: '0 8 0 0',
             handler() {
