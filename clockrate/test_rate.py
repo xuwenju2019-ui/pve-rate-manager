@@ -120,6 +120,23 @@ class TestRate(unittest.TestCase):
             m.tick()
         self.assertEqual(self.raw,RAW)
 
+    def test_default_tap(self):
+        q=dict(kind='fq_codel',root=True,handle='0:')
+        with patch.object(Path,'read_text',return_value='fq_codel\n'):
+            with patch.object(m,'run',return_value=json.dumps([q])):
+                m.verify_tc('tap100i0',None)
+            for bad in [[dict(q,handle='1:')],[q,dict(kind='ingress')]]:
+                with patch.object(m,'run',return_value=json.dumps(bad)):
+                    with self.assertRaises(ValueError):
+                        m.verify_tc('tap100i0',None)
+
+    def test_conflicts(self):
+        with patch.object(m,'run',return_value='inactive'):
+            m.check_services()
+        with patch.object(m,'run',return_value='active'):
+            with self.assertRaises(ValueError):
+                m.check_services()
+
     def test_tc(self):
         q=json.dumps([dict(kind='htb'),dict(kind='ingress')])
         c=json.dumps([dict(handle='1:1',options=dict(rate=3145728))])
