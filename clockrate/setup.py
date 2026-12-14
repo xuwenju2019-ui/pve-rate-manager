@@ -156,7 +156,10 @@ def main(action):
         put(API,api.encode(),before[API][1])
         put(TPL,tpl.encode(),before[TPL][1])
         if not remove:
-            call('pvesh','create','/clockrate','--action','status','--output-format','json')
+            import json
+            response=json.loads(subprocess.check_output(['pvesh','create','/clockrate','--action','status','--output-format','json']))
+            if response.get('on') is not False or 'rows' not in response:
+                raise RuntimeError('ClockRate status check failed')
         restart()
     except BaseException:
         for path,(content,mode) in before.items():
