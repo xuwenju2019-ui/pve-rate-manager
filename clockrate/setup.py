@@ -112,10 +112,12 @@ def main(action):
                 sys.exit('缺少 '+exe)
         if any(x.exists() for x in [CLI,JS,*[UNIT/u for u in units]]):
             sys.exit('已有安装，请先卸载')
-        if shutil.which('ctc') or shutil.which('pve-netlimit') or any(
-            subprocess.run(['systemctl','is-active','--quiet',n]).returncode==0
-            for n in ('ctc','pve-netlimit','pve-rate-manager')):
-            sys.exit('检测到其他限速工具，请先排除冲突')
+        for n in ('ctc','pve-netlimit','pve-rate-manager'):
+            status=subprocess.check_output(['systemctl','show','-p','ActiveState','--value',n+'.service'],text=True).strip()
+            if status!='inactive':
+                sys.exit(n+' 状态 '+status+'，请先排除冲突')
+            if shutil.which(n):
+                print(n+' 已安装，服务未运行。请勿同时启用。')
     api,tpl=patch(remove)
     with tempfile.TemporaryDirectory() as tmp:
         test=Path(tmp)/'API2.pm'
