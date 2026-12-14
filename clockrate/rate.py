@@ -175,6 +175,11 @@ def inspect(r):
     return raw,c['digest'],iface
 
 
+def default_queue(x):
+    return (x['kind']=='noqueue' or (x['kind']=='fq_codel' and x.get('root') is True
+            and x.get('handle')=='0:' and Path('/proc/sys/net/core/default_qdisc').read_text().strip()=='fq_codel'))
+
+
 def verify_tc(iface, value):
     if not iface:
         return
@@ -183,7 +188,7 @@ def verify_tc(iface, value):
                    not (x.get('parent')=='1:1' and x.get('handle')=='0:' and
                         x['kind'] in ('pfifo','bfifo','fq_codel')))
     if not number(value):
-        check(not kinds, '存在其他流控或残留限速')
+        check(len(q)==1 and default_queue(q[0]), '存在其他流控或残留限速')
         return
     check(kinds==['htb','ingress'], '流控结构异常或已有自定义流控')
     classes = json.loads(run('tc','-j','class','show','dev',iface))
@@ -227,7 +232,7 @@ def change(state,k,r,restore=False):
     desired = entry['original'] if restore else str(r['rate'])
     if restore and entry.get('writing') and iface:
         q = json.loads(run('tc','-j','qdisc','show','dev',iface))
-        check(all(x['kind']=='noqueue' or
+        check(all(default_queue(x) or
                   (x['kind'],x.get('handle')) in [('htb','1:'),('ingress','ffff:')] or
                   (x.get('parent')=='1:1' and x.get('handle')=='0:') for x in q),
               '存在其他流控，停止恢复')
@@ -270,6 +275,12 @@ def stop():
     check(not state, '未恢复 '+','.join(state))
 
 
+def check_services():
+    for name in ('ctc','pve-netlimit','pve-rate-manager'):
+        status=run('systemctl','show','-p','ActiveState','--value',name+'.service')
+        check(status=='inactive',name+' 状态 '+status+'，暂停操作')
+
+
 def tick():
     if not ON.exists():
         return stop()
@@ -278,6 +289,8 @@ def tick():
         check(read(ON)['hash']==fingerprint(rows), '规则文件改变')
         active = targets(rows,dt.datetime.now())
         state = read(STATE,{})
+        if state or active:
+            check_services()
         for k in list(state):
             if k not in active:
                 change(state,k,state[k],True)
@@ -313,6 +326,7 @@ def main(action,data):
             atomic(ROOT/'rules.bak',read(RULES))
         atomic(RULES,rows)
     elif action=='start':
+        check_services()
         check(not ON.exists() and not STATE.exists(), '请先停止或恢复')
         rows = validate(read(RULES,[]))
         check(any(r['enabled'] for r in rows),'没有启用的规则')
