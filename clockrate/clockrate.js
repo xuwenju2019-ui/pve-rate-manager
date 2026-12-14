@@ -15,7 +15,7 @@
   function openPanel() {
     const w = Ext.create('Ext.window.Window',{
       title:'网卡限速 · PVE ClockRate', modal:true, width:Math.min(innerWidth-30,940),
-      height:Math.min(innerHeight-30,620),scrollable:true,bodyPadding:16,
+      height:Math.min(innerHeight-24,644),scrollable:true,bodyPadding:16,
       html:`<style>
       .cr {font:14px/1.7 sans-serif}
       .cr button,.cr select,.cr input{font:inherit;padding:4px 8px;margin:3px;border:1px solid #98aabb;border-radius:3px}
@@ -27,10 +27,25 @@
       .cr fieldset{margin:12px 0;border:1px solid #8297a6;padding:12px}
       .cr pre{white-space:pre-wrap;font-size:13px}
       .cr [data-msg]{color:#cf5527;overflow-wrap:anywhere}
+      .cr button{background:#2586c7;font-size:13px}
+      .cr .stop{color:#ba372e;box-shadow:inset 0 0 0 1px #d79993;background:white}
+      .cr th{background:#e4eef5;color:#34485a;text-align:left}
+      .cr td:last-child button{background:transparent;color:#268bca;padding:3px 6px}
+      .cr td:last-child button+button{color:#c54b3c}
+      .cr [data-chart]{background:#f5f9fc;color:#304559;padding:10px 16px;margin-top:8px}
+      .cr .lane{display:flex;align-items:center;margin:3px 0}
+      .cr .lane span{width:104px;font:13px monospace}
+      .cr .lane div{height:21px;flex:1;position:relative;background:#dfe8ef}
+      .cr .lane i{position:absolute;height:100%;text-align:center;background:#1681c3;color:white;font:12px/21px Arial;overflow:hidden;white-space:nowrap}
+      .cr .lane em{position:absolute;height:100%;border-left:2px solid #e96c16}
+      .cr .ticks{margin-left:104px;display:flex;justify-content:space-between;font:11px monospace}
+      .cr input[type=range]{width:calc(100% - 90px);margin:0 0 0 97px;padding:0;accent-color:#e96c16}
+      .cr select{max-width:100%}
+      .cr [data-main]{overflow:auto}
       </style><div class="cr">
       <div><b data-status>正在读取…</b>　<button data-start>开启调度</button>
       <button data-stop class="stop">停止并恢复全部</button><button data-refresh>刷新</button></div>
-      <div data-msg role="alert"></div><div data-main></div></div>`
+      <div data-msg role="alert"></div><div data-main></div><div data-chart></div></div>`
     }).show();
     const root = w.body.dom.querySelector('.cr'), $ = k => root.querySelector('[data-'+k+']');
     let s, busy=false;
@@ -66,8 +81,36 @@
         await save(rows);
       });
     }
+    function chart(x){
+      const day=(new Date(x.now.slice(0,10)+'T12:00:00Z').getUTCDay()+6)%7;
+      const min=v=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
+      const lanes=new Map();
+      for(const r of x.rows){
+        const name=r.vm+' / '+r.nic;
+        if(!lanes.has(name))lanes.set(name,[]);
+        if(!r.enabled)continue;
+        const a=min(r.start),b=min(r.end);
+        if(r.days.includes(day))lanes.get(name).push([a,a<b?b:1440,r.rate]);
+        if(a>b&&b&&r.days.includes((day+6)%7))lanes.get(name).push([0,b,r.rate]);
+      }
+      $('chart').innerHTML='<b>周'+days[day]+' 限速计划</b>　<span data-at></span>　拖动仅预览，不修改实际限速'+
+        '<div class="ticks"><small>00:00</small><small>06:00</small><small>12:00</small><small>18:00</small><small>24:00</small></div>'+
+        [...lanes].map(([k,list])=>'<div class="lane"><span>'+esc(k)+'</span><div>'+
+          list.map(([a,b,n])=>'<i style="left:'+a/14.4+'%;width:'+(b-a)/14.4+'%">'+esc(n)+' MB/s</i>').join('')+
+          '<em></em></div></div>').join('')+'<input data-time aria-label="预览时间" type="range" min="0" max="1439">';
+      const slider=$('time');
+      slider.value=min(x.now.slice(11));
+      slider.oninput=()=>{
+        const m=Number(slider.value),rates=[];
+        for(const [k,list] of lanes)for(const [a,b,n] of list)if(a<=m&&m<b)rates.push(k+' '+n+' MB/s');
+        $('at').textContent=[Math.floor(m/60),m%60].map(v=>String(v).padStart(2,'0')).join(':')+'　'+(rates.join(' · ')||'无计划限速');
+        $('chart').querySelectorAll('em').forEach(e=>e.style.left=m/14.4+'%');
+      };
+      slider.oninput();
+    }
     function render(x) {
       s=x;
+      chart(x);
       const locked=s.on||Object.keys(s.state).length>0;
       $('status').textContent=(s.on?'● 调度开启':locked?'⚠ 待恢复':'○ 已关闭')+'　'+s.now+' '+s.zone;
       $('start').disabled=locked;
