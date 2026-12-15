@@ -349,7 +349,7 @@ def main(action,data):
     if action!='status':
         log(action)
     rows = read(RULES,[])
-    return dict(on=ON.exists(),rows=rows,rev=fingerprint(rows),state=read(STATE,{}),
+    return dict(node=node(),on=ON.exists(),rows=rows,rev=fingerprint(rows),state=read(STATE,{}),
                 now=str(dt.datetime.now())[:19],zone=time.tzname[0],
                 events=(ROOT/'events').read_text().splitlines()[-80:] if (ROOT/'events').exists() else [])
 
