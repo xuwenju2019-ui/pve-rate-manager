@@ -193,7 +193,14 @@ def verify_tc(iface, value):
     check(kinds==['htb','ingress'], '流控结构异常或已有自定义流控')
     classes = json.loads(run('tc','-j','class','show','dev',iface))
     check(len(classes)==1 and classes[0].get('handle')=='1:1' and
-          int(classes[0]['options']['rate'])==int(number(value)*1048576), 'HTB 速率不匹配')
+          classes[0].get('kind','htb')=='htb', 'HTB 类结构异常')
+    item = classes[0]
+    expected = int(number(value)*1048576)
+    sources = [item, item.get('options')]
+    rates = [x['rate'] for x in sources if isinstance(x,dict) and 'rate' in x]
+    check(rates, 'tc 未报告 HTB rate，已停止调度')
+    check(all(str(v).isdigit() and int(v)==expected for v in rates),
+          f'HTB 速率不匹配，期望 {expected} B/s，读取到 {rates}')
     filters = run('tc','filter','show','dev',iface,'parent','ffff:')
     match = re.search(r'\brate\s+([0-9.]+)([KMGT]?)bit\b',filters)
     check(match and abs(float(match[1])*1000**(' KMGT'.index(match[2] or ' ')) /
