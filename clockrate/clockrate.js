@@ -12,6 +12,19 @@
     return x.data;
   }
   const days = [...'一二三四五六日'];
+  // Let PVE render its own current and pending values. Never write grid cells.
+  function refreshHardware() {
+    if(document.hidden || window.Proxmox?.UserName!=='root@pam')return;
+    const Hardware=Ext.ClassManager.get('PVE.qemu.HardwareView');
+    if(!Hardware)return;
+    for(const panel of Ext.ComponentQuery.query('gridpanel')){
+      if(panel instanceof Hardware && panel.rendered && !panel.destroyed &&
+         panel.isVisible(true) && !panel.getStore().isLoading()){
+        panel.reload();
+      }
+    }
+  }
+  const notifyHardware=()=>Ext.defer(refreshHardware,150);
   function openPanel() {
     const w = Ext.create('Ext.window.Window',{
       title:'网卡限速 · PVE ClockRate', modal:true, width:Math.min(innerWidth-30,940),
@@ -108,6 +121,30 @@
       };
       slider.oninput();
     }
+    async function syncRates(snapshot) {
+      for (const vm of new Set(snapshot.rows.map(r=>r.vm))) {
+        if(w.destroyed||snapshot!==s)return;
+        let cfg;
+        try {
+          const res=await fetch('/api2/json/nodes/'+encodeURIComponent(snapshot.node)+'/qemu/'+Number(vm)+'/config?current=1',{cache:'no-store'});
+          if(res.ok)cfg=(await res.json()).data;
+        } catch {}
+        if(w.destroyed||snapshot!==s)return;
+        snapshot.rows.forEach((r,i)=>{
+          if(r.vm!==vm)return;
+          const raw=cfg?.[r.nic];
+          const cell=$('actual'+i);
+          if(!raw||!raw.toUpperCase().includes(r.mac.toUpperCase())){
+            cell.textContent=raw?'网卡已更换':'读取失败'; return;
+          }
+          const actual=Number(raw.split(',').find(v=>v.startsWith('rate='))?.slice(5)||0);
+          const saved=snapshot.state[r.vm+'/'+r.nic];
+          const mismatch=saved&&Number(saved.owned.at(-1))!==actual;
+          cell.textContent=(actual?actual+' MB/s':'不限')+(mismatch?' · 待核对':'');
+          cell.style.color=mismatch?'#c64e11':actual?'#198652':'inherit';
+        });
+      }
+    }
     function render(x) {
       s=x;
       chart(x);
@@ -117,13 +154,14 @@
       $('main').innerHTML=`<p>按宿主机时间执行，跨午夜按起始日计算。修改规则前请先停止。重启后默认关闭。</p>
       <button data-new>＋ 添加规则</button><button data-export>导出规则</button><button data-import>导入规则</button>
       <input hidden data-file type=file accept=".json">
-      <table><thead><tr><th>VM / 网卡</th><th>起始日</th><th>时间段</th><th>MB/s</th><th>规则</th><th>操作</th></tr></thead>
+      <table><thead><tr><th>VM / 网卡</th><th>起始日</th><th>时间段</th><th>计划 MB/s</th><th>PVE 当前 Rate</th><th>规则</th><th>操作</th></tr></thead>
       <tbody>${s.rows.map((r,i)=>`<tr><td title="${esc(r.mac)}">${esc(r.vm)} / ${esc(r.nic)}</td>
       <td>${esc(r.days.map(j=>days[j]).join(''))}</td><td>${esc(r.start)} – ${esc(r.end)}</td>
-      <td>${esc(r.rate)}</td><td>${r.enabled?'启用':'停用'}</td>
+      <td>${esc(r.rate)}</td><td data-actual${i}>读取中…</td><td>${r.enabled?'启用':'停用'}</td>
       <td><button data-e${i}>编辑</button><button data-x${i}>删除</button></td></tr>`).join('')||
-      '<tr><td colspan="6">暂无规则。添加后需手动开启调度。</td></tr>'}</tbody></table>
+      '<tr><td colspan="7">暂无规则。添加后需手动开启调度。</td></tr>'}</tbody></table>
       <b>已接管 / 待恢复</b><pre data-state></pre><details><summary>最近操作日志</summary><pre data-log></pre></details>`;
+      syncRates(x);
       $('state').textContent=Object.entries(s.state).map(([k,v])=>k+'　原值 '+(v.original??'不限')+' → '+v.owned.at(-1)+' MB/s').join('\n')||'无';
       $('log').textContent=s.events.slice().reverse().join('\n');
       const area=document.createElement('div');
@@ -147,10 +185,31 @@
       });
     }
     for (const [k,a] of [['refresh','status'],['start','start'],['stop','stop']])
-      $(k).onclick=act(async()=>render(await api(a)));
+      $(k).onclick=act(async()=>{
+        try {render(await api(a));}
+        catch(e){if(a!=='status')render(await api('status'));throw e;}
+        finally {notifyHardware();}
+      });
+    const poll=setInterval(async()=>{
+      if(!s?.on||busy||document.hidden||w.destroyed)return;
+      const previous=s;
+      try {
+        const x=await api('status');
+        if(!w.destroyed&&!busy&&s===previous){
+          const expanded=$('main').querySelector('details').open;
+          render(x);
+          $('main').querySelector('details').open=expanded;
+        }
+      } catch {if(!w.destroyed)$('msg').textContent='自动刷新失败，当前显示上次读取结果';}
+    },30000);
+    w.on('destroy',()=>{clearInterval(poll);notifyHardware();});
     $('refresh').click();
   }
   Ext.onReady(()=>{
+    document.addEventListener('visibilitychange',notifyHardware);
+    window.addEventListener('focus',notifyHardware);
+    // Check for timer changes only when the native hardware view is visible.
+    setInterval(refreshHardware,30000);
     function mount(){
       const u=Ext.getCmp('userinfo'), p=u?.ownerCt;
       if(!p || Ext.getCmp('clockrate-button') || Proxmox.UserName!=='root@pam') return;
