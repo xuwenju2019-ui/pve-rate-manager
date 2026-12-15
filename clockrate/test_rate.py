@@ -149,6 +149,19 @@ class TestRate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.verify_tc('tap100i0',None)
 
+    def test_flat_rate(self):
+        q=json.dumps([dict(kind='htb'),dict(kind='ingress')])
+        c=json.dumps([dict(kind='htb',handle='1:1',rate=3145728)])
+        with patch.object(m,'run',side_effect=[q,c,'pref 50 basic police rate 25165824bit drop','']):
+            m.verify_tc('tap100i1',3)
+
+    def test_reject_unknown_or_wrong_rate(self):
+        q=json.dumps([dict(kind='htb'),dict(kind='ingress')])
+        for fields in [{},dict(options=None),dict(rate=100),dict(rate=100,options=dict(rate=3145728))]:
+            c=json.dumps([dict(handle='1:1',**fields)])
+            with patch.object(m,'run',side_effect=[q,c]), self.assertRaises(ValueError):
+                m.verify_tc('tap100i2',3)
+
     def test_guard_interrupted_write(self):
         m.atomic(m.ON,{})
         self.fail=True
